@@ -4,12 +4,12 @@ const path = require('path');
 const { createScenarioState, listScenarioMeta, addDays } = require('./data/scenarios');
 const {
   analyzeSupplyChain,
-  answerIntelligenceQuery,
   executeTransferProposal,
   approvePurchaseOrder,
   advanceSimulationDays,
   injectDemandSurge
 } = require('./src/engine/intelligence');
+const { queryHybridCopilot } = require('./src/engine/llmCopilot');
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
 
@@ -88,7 +88,8 @@ function createRequestHandler(initialScenario = 'triad') {
         return sendJson(res, 200, {
           status: 'ok',
           scenarioId: state.id,
-          simulationDay: state.simulationDay
+          simulationDay: state.simulationDay,
+          copilotMode: process.env.GEMINI_API_KEY ? 'gemini-hybrid' : 'local-engine'
         });
       }
 
@@ -203,7 +204,7 @@ function createRequestHandler(initialScenario = 'triad') {
 
       if (req.method === 'POST' && pathname === '/api/ai/query') {
         const body = await readJsonBody(req);
-        const reply = answerIntelligenceQuery(state, body.query);
+        const reply = await queryHybridCopilot(state, body.query, body.history);
         return sendJson(res, 200, reply);
       }
 

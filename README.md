@@ -26,8 +26,9 @@ MedPulse AI is an AI-powered healthcare supply-chain intelligence platform that 
 4. **Intelligent Procurement Planning**
    - Calculates dynamic **Reorder Points** (`dailyDemand × (leadTime + safetyStockDays)`) **net of recommended/approved internal transfers** so facilities do not over-order when nearby surplus solves the shortage.
 
-5. **Explainable AI Decision Intelligence & Copilot**
-   - Generates plain-language root-cause diagnostics (*Why* the risk is occurring, *Who* is affected, *What* action mitigates it) with Before-vs-After impact metrics and an interactive **AI Decision Copilot** for natural-language operational queries.
+5. **Hybrid Explainable AI Decision Intelligence & Copilot**
+   - Generates plain-language root-cause diagnostics (*Why* the risk is occurring, *Who* is affected, *What* action mitigates it) with Before-vs-After impact metrics.
+   - Includes a multi-intent **AI Decision Copilot** supporting facility health reports, multi-facility comparisons, urgency rankings, what-if ROI impact, methodology Q&A, and conversational follow-ups offline—plus optional **Gemini Hybrid mode** when `GEMINI_API_KEY` is set.
 
 ---
 
@@ -51,8 +52,11 @@ Requires **Node.js >= 18** (no `npm install` or external packages required; repo
 # 1. Run automated unit & API tests
 npm test
 
-# 2. Start the platform server
+# 2. Start the platform server (offline local AI mode)
 npm start
+
+# Optional: enable Gemini Hybrid AI Copilot (falls back to local AI automatically if unset)
+# PowerShell: $env:GEMINI_API_KEY="your-key"; npm start
 ```
 
 Open **http://127.0.0.1:3456** in your browser.
@@ -67,7 +71,8 @@ medpulse-ai/
 │   └── scenarios.js          # Simulated facility networks, 30d consumption & batch records
 ├── src/
 │   └── engine/
-│       └── intelligence.js   # Forecasting, FEFO expiry, redistribution, procurement & AI copilot
+│       ├── intelligence.js   # Forecasting, FEFO expiry, redistribution, procurement & local AI
+│       └── llmCopilot.js     # Optional Gemini Hybrid AI copilot with local fallback
 ├── public/
 │   ├── index.html            # Healthcare Supply Command Center UI
 │   ├── css/styles.css        # Clinical telemetry styling

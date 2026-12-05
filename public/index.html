@@ -212,16 +212,16 @@
           <div class="card-header">
             <div>
               <h2>AI Decision Copilot</h2>
-              <p class="card-desc">Ask why shortages happen or what actions reduce risk</p>
+              <p class="card-desc">Ask about facilities, comparisons, ROI, or forecasting</p>
             </div>
-            <span class="ai-pill">Explainable AI</span>
+            <span class="ai-pill" id="copilotModeBadge">Explainable AI</span>
           </div>
 
-          <div class="quick-prompts">
+          <div class="quick-prompts" id="quickPromptsContainer">
             <button class="chip-btn" data-query="Why is Facility A running out of Medicine X?">Why Facility A Med X?</button>
-            <button class="chip-btn" data-query="Which batches have expiry risk?">Expiry risks?</button>
-            <button class="chip-btn" data-query="Summarize procurement plan">Procurement plan</button>
-            <button class="chip-btn" data-query="Executive briefing">Executive brief</button>
+            <button class="chip-btn" data-query="Which medicine runs out first?">Runs out first?</button>
+            <button class="chip-btn" data-query="What if we approve all transfers?">What-if ROI?</button>
+            <button class="chip-btn" data-query="How do you predict stockouts?">Methodology</button>
           </div>
 
           <div id="copilotMessages" class="copilot-messages"></div>

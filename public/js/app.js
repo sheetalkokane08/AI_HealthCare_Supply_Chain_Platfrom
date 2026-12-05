@@ -2,6 +2,7 @@ import { renderNetworkMapSvg, renderForecastChartSvg } from './charts.js';
 
 let snapshot = null;
 let selectedCell = { facilityId: null, medicineId: null };
+let copilotHistory = [];
 
 const $ = (id) => document.getElementById(id);
 
@@ -452,20 +453,45 @@ function appendCopilotMessage(role, text) {
   const box = $('copilotMessages');
   const div = document.createElement('div');
   div.className = `msg ${role}`;
-  div.textContent = text;
+  div.textContent = text.replaceAll('**', '');
   box.appendChild(div);
   box.scrollTop = box.scrollHeight;
+  copilotHistory.push({ role, text });
+  if (copilotHistory.length > 12) {
+    copilotHistory = copilotHistory.slice(-12);
+  }
+}
+
+function renderCopilotSuggestions(suggestions = []) {
+  if (!Array.isArray(suggestions) || !suggestions.length) return;
+  const box = $('quickPromptsContainer');
+  if (!box) return;
+  box.innerHTML = suggestions
+    .slice(0, 4)
+    .map((q) => `<button class="chip-btn" data-query="${esc(q)}">${esc(q)}</button>`)
+    .join('');
+  box.querySelectorAll('.chip-btn').forEach((btn) => {
+    btn.addEventListener('click', () => askCopilot(btn.getAttribute('data-query')));
+  });
 }
 
 async function askCopilot(queryText) {
   if (!queryText.trim()) return;
+  const priorHistory = [...copilotHistory];
   appendCopilotMessage('user', queryText);
   try {
     const res = await apiCall('/api/ai/query', {
       method: 'POST',
-      body: JSON.stringify({ query: queryText })
+      body: JSON.stringify({ query: queryText, history: priorHistory })
     });
     appendCopilotMessage('ai', res.answer);
+    const badge = $('copilotModeBadge');
+    if (badge) {
+      badge.textContent = res.mode === 'gemini-hybrid' ? 'Gemini Hybrid AI' : 'Local AI Engine';
+    }
+    if (res.suggestions) {
+      renderCopilotSuggestions(res.suggestions);
+    }
   } catch (err) {
     appendCopilotMessage('ai', `Error: ${err.message}`);
   }
@@ -500,6 +526,7 @@ function wireEvents() {
     });
     snapshot = res.data;
     selectedCell = { facilityId: null, medicineId: null };
+    copilotHistory = [];
     renderAll();
     $('copilotMessages').innerHTML = '';
     await askCopilot('Executive briefing');

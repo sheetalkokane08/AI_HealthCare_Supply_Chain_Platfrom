@@ -11,6 +11,7 @@ const {
   answerIntelligenceQuery
 } = require('../src/engine/intelligence');
 const { createRequestHandler } = require('../server');
+const { queryHybridCopilot } = require('../src/engine/llmCopilot');
 
 function invokeHandler(handler, { method = 'GET', url = '/', body = null } = {}) {
   return new Promise((resolve, reject) => {
@@ -176,4 +177,68 @@ test('HTTP REST API serves state, HTML UI, scenario switch, transfer approval, a
   });
   assert.equal(switchRes.status, 200);
   assert.equal(switchRes.json().data.scenarioId, 'network');
+});
+
+test('Advanced local AI copilot handles facility-only, comparison, rankings, what-if, methodology, follow-ups, and out-of-scope', () => {
+  const state = createScenarioState('triad');
+
+  const facOnly = answerIntelligenceQuery(state, 'How is Facility B doing?');
+  assert.equal(facOnly.intent, 'FACILITY_SUMMARY');
+  assert.ok(facOnly.answer.includes('Facility B'));
+
+  const cmp = answerIntelligenceQuery(state, 'Compare Facility A and Facility B');
+  assert.equal(cmp.intent, 'FACILITY_COMPARISON');
+  assert.ok(cmp.answer.includes('Facility A') && cmp.answer.includes('Facility B'));
+
+  const rank = answerIntelligenceQuery(state, 'Which medicine runs out first?');
+  assert.equal(rank.intent, 'RANKINGS');
+  assert.ok(rank.answer.includes('Medicine X'));
+
+  const whatIf = answerIntelligenceQuery(state, 'What if we approve all transfers?');
+  assert.equal(whatIf.intent, 'WHAT_IF_IMPACT');
+  assert.ok(whatIf.answer.includes('Net Benefit'));
+
+  const method = answerIntelligenceQuery(state, 'How do you predict stockouts and FEFO?');
+  assert.equal(method.intent, 'METHODOLOGY');
+  assert.ok(method.answer.includes('First-Expired, First-Out'));
+
+  const followUp = answerIntelligenceQuery(state, 'What about it?', [
+    { role: 'user', text: 'Check Facility A Medicine X' }
+  ]);
+  assert.equal(followUp.intent, 'FACILITY_MEDICINE');
+  assert.ok(followUp.answer.includes('Facility A') && followUp.answer.includes('Medicine X'));
+
+  const outOfScope = answerIntelligenceQuery(state, 'Who won the cricket match yesterday?');
+  assert.equal(outOfScope.intent, 'OUT_OF_SCOPE');
+  assert.ok(Array.isArray(outOfScope.suggestions) && outOfScope.suggestions.length > 0);
+});
+
+test('Hybrid Gemini copilot uses live API when key is configured and falls back cleanly on error', async () => {
+  const state = createScenarioState('triad');
+
+  const mockSuccessFetch = async () => ({
+    ok: true,
+    json: async () => ({
+      candidates: [{ content: { parts: [{ text: 'Facility A needs 19 units of Medicine X from Facility B.' }] } }]
+    })
+  });
+
+  const liveRes = await queryHybridCopilot(state, 'Give a custom executive summary', [], {
+    apiKey: 'test-key',
+    fetchImpl: mockSuccessFetch
+  });
+  assert.equal(liveRes.mode, 'gemini-hybrid');
+  assert.ok(liveRes.answer.includes('Facility A'));
+
+  const mockFailFetch = async () => {
+    throw new Error('Network unavailable');
+  };
+
+  const fallbackRes = await queryHybridCopilot(state, 'Which medicine runs out first?', [], {
+    apiKey: 'test-key',
+    fetchImpl: mockFailFetch
+  });
+  assert.equal(fallbackRes.mode, 'local-fallback');
+  assert.equal(fallbackRes.intent, 'RANKINGS');
+  assert.ok(fallbackRes.answer.includes('Medicine X'));
 });
