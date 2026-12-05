@@ -224,11 +224,27 @@ function createAppServer(initialScenario = 'triad') {
 }
 
 if (require.main === module) {
-  const PORT = Number(process.env.PORT) || 3456;
+  const explicitPort = process.env.PORT ? Number(process.env.PORT) : null;
+  const startPort = explicitPort || 3456;
   const server = createAppServer('triad');
-  server.listen(PORT, '127.0.0.1', () => {
-    console.log(`MedPulse AI Supply Intelligence Server running at http://127.0.0.1:${PORT}`);
-  });
+
+  function listenWithFallback(port, remainingAttempts) {
+    server.once('error', (err) => {
+      if (err.code === 'EADDRINUSE' && !explicitPort && remainingAttempts > 0) {
+        console.warn(`Port ${port} is already in use; trying port ${port + 1}...`);
+        return listenWithFallback(port + 1, remainingAttempts - 1);
+      }
+      console.error(`Failed to start server on 127.0.0.1:${port}: ${err.message}`);
+      process.exit(1);
+    });
+
+    server.listen(port, '127.0.0.1', () => {
+      const addr = server.address();
+      console.log(`MedPulse AI Supply Intelligence Server running at http://127.0.0.1:${addr.port}`);
+    });
+  }
+
+  listenWithFallback(startPort, 10);
 }
 
 module.exports = { createAppServer, createRequestHandler };
