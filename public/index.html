@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MedPulse AI — Last-Mile Medicine Supply Intelligence</title>
+  <link rel="stylesheet" href="/css/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-brand">
+      <div class="brand-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2">
+          <path d="M12 2v20M2 12h20" stroke-linecap="round"/>
+          <circle cx="12" cy="12" r="9" stroke-opacity="0.35"/>
+        </svg>
+      </div>
+      <div>
+        <h1>MedPulse AI</h1>
+        <p class="subtitle">Last-Mile Essential Medicine Supply Intelligence</p>
+      </div>
+    </div>
+
+    <div class="topbar-controls">
+      <div class="control-group">
+        <label for="scenarioSelect">Scenario</label>
+        <select id="scenarioSelect" class="select-input">
+          <option value="triad">Regional Clinic Triad (Reference Case)</option>
+          <option value="network">Metro-Rural Network (5 Facilities)</option>
+        </select>
+      </div>
+
+      <div class="sim-pill" id="simClockPill">
+        <span class="dot-live"></span>
+        <span id="simDateText">2026-12-05</span>
+        <span class="divider">•</span>
+        <span id="simDayText">Day 0</span>
+      </div>
+
+      <div class="btn-group">
+        <button id="advance1Btn" class="btn btn-secondary" title="Simulate 1 day of FEFO consumption">+1 Day</button>
+        <button id="advance3Btn" class="btn btn-secondary" title="Simulate 3 days of FEFO consumption">+3 Days</button>
+        <button id="openSimModalBtn" class="btn btn-outline" title="Simulate demand surge or manual stock adjustment">Simulate Event</button>
+        <button id="resetScenarioBtn" class="btn btn-ghost" title="Reset active scenario to Day 0">Reset</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Executive KPI Strip -->
+    <section class="kpi-grid" id="kpiGrid"></section>
+
+    <!-- Main Workspace Layout: Left Content + Right AI Decision Copilot -->
+    <div class="workspace-grid">
+      <div class="workspace-main">
+        <nav class="tabs" role="tablist" aria-label="Intelligence Views">
+          <button class="tab active" data-tab="overview">Overview &amp; Network Map</button>
+          <button class="tab" data-tab="stockouts">Predictive Stockouts</button>
+          <button class="tab" data-tab="expiry">Expiry Intelligence</button>
+          <button class="tab" data-tab="redistribution">Smart Redistribution <span class="tab-badge" id="redistributionBadge">0</span></button>
+          <button class="tab" data-tab="procurement">Procurement Planner <span class="tab-badge" id="procurementBadge">0</span></button>
+        </nav>
+
+        <!-- TAB 1: Overview & Network Map -->
+        <section id="tab-overview" class="tab-panel active">
+          <div class="panel-grid-2">
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h2>Facility Redistribution Topology</h2>
+                  <p class="card-desc">Live facility risk status &amp; AI-recommended transfer corridors (click any node or route)</p>
+                </div>
+                <div class="legend-inline">
+                  <span class="legend-item"><i class="swatch critical"></i>Critical (&le;5d)</span>
+                  <span class="legend-item"><i class="swatch warning"></i>Warning (&le;10d)</span>
+                  <span class="legend-item"><i class="swatch healthy"></i>Healthy</span>
+                </div>
+              </div>
+              <div id="networkMapContainer" class="network-map-box"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h2 id="detailChartTitle">Consumption &amp; Stockout Forecast</h2>
+                  <p class="card-desc" id="detailChartSubtitle">Select any cell in the matrix below to inspect 30-day history &amp; 14-day depletion curve</p>
+                </div>
+              </div>
+              <div id="forecastChartContainer" class="chart-box"></div>
+              <div id="detailBatchMeta" class="batch-meta-strip"></div>
+            </div>
+          </div>
+
+          <div class="card mt-16">
+            <div class="card-header">
+              <div>
+                <h2>Cross-Facility Inventory &amp; Risk Matrix</h2>
+                <p class="card-desc">Real-time digital stock levels, predicted Days-of-Stock (DOS), and expiry alerts across all facilities</p>
+              </div>
+              <button id="approveAllTopBtn" class="btn btn-primary btn-sm">Authorize All AI Transfers</button>
+            </div>
+            <div class="table-wrap" id="matrixContainer"></div>
+          </div>
+
+          <div class="card mt-16">
+            <div class="card-header">
+              <div>
+                <h2>AI Decision Intelligence — Root Cause &amp; Mitigation Briefs</h2>
+                <p class="card-desc">Explainable causal diagnosis of shortages, expiry risks, and prioritized interventions</p>
+              </div>
+            </div>
+            <div id="insightsList" class="insights-grid"></div>
+          </div>
+        </section>
+
+        <!-- TAB 2: Predictive Stockouts -->
+        <section id="tab-stockouts" class="tab-panel">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>Predictive Stockout Intelligence</h2>
+                <p class="card-desc">Recency-weighted demand forecasting with trend slope, surge detection, and confidence intervals</p>
+              </div>
+              <div class="filter-row">
+                <select id="stockoutRiskFilter" class="select-input">
+                  <option value="ALL">All Risk Levels</option>
+                  <option value="CRITICAL">Critical / Stockout</option>
+                  <option value="WARNING">Warning (&le;10d)</option>
+                  <option value="HEALTHY">Healthy</option>
+                </select>
+              </div>
+            </div>
+            <div class="table-wrap" id="stockoutTableContainer"></div>
+          </div>
+        </section>
+
+        <!-- TAB 3: Expiry Intelligence -->
+        <section id="tab-expiry" class="tab-panel">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>Medicine Expiry Intelligence (FEFO Simulation)</h2>
+                <p class="card-desc">Batch-level shelf-life tracking predicting unused units before expiry to eliminate preventable wastage</p>
+              </div>
+            </div>
+            <div class="table-wrap" id="expiryTableContainer"></div>
+          </div>
+        </section>
+
+        <!-- TAB 4: Smart Redistribution -->
+        <section id="tab-redistribution" class="tab-panel">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>Smart Resource Redistribution Proposals</h2>
+                <p class="card-desc">Matches surplus &amp; near-expiry stock to shortage facilities while verifying cold-chain, transit, and safety-buffer constraints</p>
+              </div>
+              <button id="approveAllTabBtn" class="btn btn-primary btn-sm">Authorize All Proposals</button>
+            </div>
+            <div id="proposalsContainer" class="proposals-list"></div>
+          </div>
+
+          <div class="panel-grid-2 mt-16">
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3>Constraint Diagnostics</h3>
+                  <p class="card-desc">Routes blocked by cold-chain or shelf-life rules</p>
+                </div>
+              </div>
+              <div id="blockedRoutesContainer"></div>
+            </div>
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3>Authorized Transfer Log</h3>
+                  <p class="card-desc">Executed redistributions in the current simulation</p>
+                </div>
+              </div>
+              <div id="approvedTransfersContainer"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 5: Procurement Planner -->
+        <section id="tab-procurement" class="tab-panel">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>Intelligent Procurement Planning</h2>
+                <p class="card-desc">Dynamic reorder recommendations net of internal redistribution &amp; supplier replenishment lead times</p>
+              </div>
+            </div>
+            <div id="procurementContainer" class="table-wrap"></div>
+          </div>
+
+          <div class="card mt-16">
+            <div class="card-header">
+              <div>
+                <h3>Active &amp; Delivered Purchase Orders</h3>
+                <p class="card-desc">Purchase orders issued to suppliers during this simulation</p>
+              </div>
+            </div>
+            <div id="poHistoryContainer" class="table-wrap"></div>
+          </div>
+        </section>
+      </div>
+
+      <!-- Right Sidebar: AI Decision Intelligence Copilot & Event Feed -->
+      <aside class="workspace-sidebar">
+        <div class="card copilot-card">
+          <div class="card-header">
+            <div>
+              <h2>AI Decision Copilot</h2>
+              <p class="card-desc">Ask why shortages happen or what actions reduce risk</p>
+            </div>
+            <span class="ai-pill">Explainable AI</span>
+          </div>
+
+          <div class="quick-prompts">
+            <button class="chip-btn" data-query="Why is Facility A running out of Medicine X?">Why Facility A Med X?</button>
+            <button class="chip-btn" data-query="Which batches have expiry risk?">Expiry risks?</button>
+            <button class="chip-btn" data-query="Summarize procurement plan">Procurement plan</button>
+            <button class="chip-btn" data-query="Executive briefing">Executive brief</button>
+          </div>
+
+          <div id="copilotMessages" class="copilot-messages"></div>
+
+          <form id="copilotForm" class="copilot-form">
+            <input id="copilotInput" type="text" placeholder="Ask about a facility, medicine, or expiry..." autocomplete="off" />
+            <button type="submit" class="btn btn-primary btn-sm">Ask</button>
+          </form>
+        </div>
+
+        <div class="card mt-16">
+          <div class="card-header">
+            <div>
+              <h3>Supply-Chain Audit Log</h3>
+              <p class="card-desc">Real-time simulation &amp; authorization trail</p>
+            </div>
+          </div>
+          <div id="auditLogContainer" class="audit-list"></div>
+        </div>
+      </aside>
+    </div>
+  </main>
+
+  <!-- Simulation Event Modal -->
+  <div id="simModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="simModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="simModalTitle">Simulate Supply-Chain Event</h3>
+        <button id="closeSimModalBtn" class="btn btn-ghost btn-sm" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="sim-section">
+          <h4>1. Inject Demand Surge</h4>
+          <p class="card-desc">Simulate a sudden outbreak or spike in consumption over the past 5 days.</p>
+          <div class="form-row">
+            <select id="surgeFacilitySelect" class="select-input"></select>
+            <select id="surgeMedicineSelect" class="select-input"></select>
+            <select id="surgeMultiplierSelect" class="select-input">
+              <option value="1.5">+50% Surge</option>
+              <option value="2.0" selected>+100% Surge (2x)</option>
+              <option value="3.0">+200% Surge (3x)</option>
+            </select>
+            <button id="triggerSurgeBtn" class="btn btn-primary btn-sm">Apply Surge</button>
+          </div>
+        </div>
+        <hr class="divider-hr" />
+        <div class="sim-section">
+          <h4>2. Manual Inventory Adjustment</h4>
+          <p class="card-desc">Add emergency stock or deduct damaged/lost units at any facility.</p>
+          <div class="form-row">
+            <select id="adjFacilitySelect" class="select-input"></select>
+            <select id="adjMedicineSelect" class="select-input"></select>
+            <input id="adjQtyInput" type="number" class="text-input" value="25" step="5" />
+            <button id="triggerAdjustBtn" class="btn btn-secondary btn-sm">Adjust Units</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toastContainer" class="toast-container"></div>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

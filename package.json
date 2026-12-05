@@ -1,0 +1,22 @@
+{
+  "name": "medpulse-ai",
+  "version": "1.0.0",
+  "description": "AI-powered Last-Mile Healthcare Medicine Supply Intelligence Platform for predictive stockout prevention, expiry minimization, smart redistribution, and procurement planning.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "keywords": [
+    "healthcare",
+    "supply-chain",
+    "predictive-analytics",
+    "medicine-stockout",
+    "redistribution",
+    "ai-decision-intelligence"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
