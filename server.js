@@ -226,6 +226,7 @@ function createAppServer(initialScenario = 'triad') {
 if (require.main === module) {
   const explicitPort = process.env.PORT ? Number(process.env.PORT) : null;
   const startPort = explicitPort || 3456;
+  const bindHost = process.env.HOST || '0.0.0.0';
   const server = createAppServer('triad');
 
   function listenWithFallback(port, remainingAttempts) {
@@ -234,11 +235,11 @@ if (require.main === module) {
         console.warn(`Port ${port} is already in use; trying port ${port + 1}...`);
         return listenWithFallback(port + 1, remainingAttempts - 1);
       }
-      console.error(`Failed to start server on 127.0.0.1:${port}: ${err.message}`);
+      console.error(`Failed to start server on ${bindHost}:${port}: ${err.message}`);
       process.exit(1);
     });
 
-    server.listen(port, '127.0.0.1', () => {
+    server.listen(port, bindHost, () => {
       const addr = server.address();
       console.log(`MedPulse AI Supply Intelligence Server running at http://127.0.0.1:${addr.port}`);
     });
