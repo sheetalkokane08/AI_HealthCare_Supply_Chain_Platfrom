@@ -6,11 +6,21 @@
  */
 
 const BASE_DATE_ISO = '2026-12-05';
+const MS_PER_DAY = 86400000;
+const ISO_DATE_CACHE = new Map();
 
 function addDays(baseIso, offsetDays) {
-  const date = new Date(`${baseIso}T00:00:00Z`);
-  date.setUTCDate(date.getUTCDate() + offsetDays);
-  return date.toISOString().slice(0, 10);
+  const key = `${baseIso}:${offsetDays}`;
+  const cached = ISO_DATE_CACHE.get(key);
+  if (cached !== undefined) return cached;
+
+  const [y, m, d] = baseIso.split('-').map(Number);
+  const utcMs = Date.UTC(y, m - 1, d) + offsetDays * MS_PER_DAY;
+  const iso = new Date(utcMs).toISOString().slice(0, 10);
+  if (ISO_DATE_CACHE.size < 2048) {
+    ISO_DATE_CACHE.set(key, iso);
+  }
+  return iso;
 }
 
 /**
@@ -41,7 +51,7 @@ function buildConsumptionSeries({
 }
 
 function cloneDeep(obj) {
-  return JSON.parse(JSON.stringify(obj));
+  return structuredClone(obj);
 }
 
 const SCENARIO_DEFINITIONS = {

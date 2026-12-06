@@ -7,10 +7,12 @@
   <link rel="stylesheet" href="/css/styles.css" />
 </head>
 <body>
+  <a href="#main-content" class="skip-link">Skip to main content</a>
+
   <header class="topbar">
     <div class="topbar-brand">
       <div class="brand-icon" aria-hidden="true">
-        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" focusable="false">
           <path d="M12 2v20M2 12h20" stroke-linecap="round"/>
           <circle cx="12" cy="12" r="9" stroke-opacity="0.35"/>
         </svg>
@@ -30,50 +32,50 @@
         </select>
       </div>
 
-      <div class="sim-pill" id="simClockPill">
-        <span class="dot-live"></span>
+      <div class="sim-pill" id="simClockPill" aria-live="polite">
+        <span class="dot-live" aria-hidden="true"></span>
         <span id="simDateText">2026-12-05</span>
-        <span class="divider">•</span>
+        <span class="divider" aria-hidden="true">•</span>
         <span id="simDayText">Day 0</span>
       </div>
 
       <div class="btn-group">
-        <button id="advance1Btn" class="btn btn-secondary" title="Simulate 1 day of FEFO consumption">+1 Day</button>
-        <button id="advance3Btn" class="btn btn-secondary" title="Simulate 3 days of FEFO consumption">+3 Days</button>
-        <button id="openSimModalBtn" class="btn btn-outline" title="Simulate demand surge or manual stock adjustment">Simulate Event</button>
-        <button id="resetScenarioBtn" class="btn btn-ghost" title="Reset active scenario to Day 0">Reset</button>
+        <button type="button" id="advance1Btn" class="btn btn-secondary" title="Simulate 1 day of FEFO consumption">+1 Day</button>
+        <button type="button" id="advance3Btn" class="btn btn-secondary" title="Simulate 3 days of FEFO consumption">+3 Days</button>
+        <button type="button" id="openSimModalBtn" class="btn btn-outline" title="Simulate demand surge or manual stock adjustment">Simulate Event</button>
+        <button type="button" id="resetScenarioBtn" class="btn btn-ghost" title="Reset active scenario to Day 0">Reset</button>
       </div>
     </div>
   </header>
 
-  <main class="container">
+  <main id="main-content" class="container" tabindex="-1">
     <!-- Executive KPI Strip -->
-    <section class="kpi-grid" id="kpiGrid"></section>
+    <section class="kpi-grid" id="kpiGrid" aria-label="Key supply-chain performance indicators"></section>
 
     <!-- Main Workspace Layout: Left Content + Right AI Decision Copilot -->
     <div class="workspace-grid">
       <div class="workspace-main">
-        <nav class="tabs" role="tablist" aria-label="Intelligence Views">
-          <button class="tab active" data-tab="overview">Overview &amp; Network Map</button>
-          <button class="tab" data-tab="stockouts">Predictive Stockouts</button>
-          <button class="tab" data-tab="expiry">Expiry Intelligence</button>
-          <button class="tab" data-tab="redistribution">Smart Redistribution <span class="tab-badge" id="redistributionBadge">0</span></button>
-          <button class="tab" data-tab="procurement">Procurement Planner <span class="tab-badge" id="procurementBadge">0</span></button>
-        </nav>
+        <div class="tabs" role="tablist" aria-label="Intelligence Views">
+          <button type="button" id="tab-btn-overview" class="tab active" role="tab" aria-selected="true" aria-controls="tab-overview" tabindex="0" data-tab="overview">Overview &amp; Network Map</button>
+          <button type="button" id="tab-btn-stockouts" class="tab" role="tab" aria-selected="false" aria-controls="tab-stockouts" tabindex="-1" data-tab="stockouts">Predictive Stockouts</button>
+          <button type="button" id="tab-btn-expiry" class="tab" role="tab" aria-selected="false" aria-controls="tab-expiry" tabindex="-1" data-tab="expiry">Expiry Intelligence</button>
+          <button type="button" id="tab-btn-redistribution" class="tab" role="tab" aria-selected="false" aria-controls="tab-redistribution" tabindex="-1" data-tab="redistribution">Smart Redistribution <span class="tab-badge" id="redistributionBadge">0</span></button>
+          <button type="button" id="tab-btn-procurement" class="tab" role="tab" aria-selected="false" aria-controls="tab-procurement" tabindex="-1" data-tab="procurement">Procurement Planner <span class="tab-badge" id="procurementBadge">0</span></button>
+        </div>
 
         <!-- TAB 1: Overview & Network Map -->
-        <section id="tab-overview" class="tab-panel active">
+        <section id="tab-overview" class="tab-panel active" role="tabpanel" aria-labelledby="tab-btn-overview" tabindex="0">
           <div class="panel-grid-2">
             <div class="card">
               <div class="card-header">
                 <div>
                   <h2>Facility Redistribution Topology</h2>
-                  <p class="card-desc">Live facility risk status &amp; AI-recommended transfer corridors (click any node or route)</p>
+                  <p class="card-desc">Live facility risk status &amp; AI-recommended transfer corridors (click or focus any node)</p>
                 </div>
                 <div class="legend-inline">
-                  <span class="legend-item"><i class="swatch critical"></i>Critical (&le;5d)</span>
-                  <span class="legend-item"><i class="swatch warning"></i>Warning (&le;10d)</span>
-                  <span class="legend-item"><i class="swatch healthy"></i>Healthy</span>
+                  <span class="legend-item"><i class="swatch critical" aria-hidden="true"></i>Critical (&le;5d)</span>
+                  <span class="legend-item"><i class="swatch warning" aria-hidden="true"></i>Warning (&le;10d)</span>
+                  <span class="legend-item"><i class="swatch healthy" aria-hidden="true"></i>Healthy</span>
                 </div>
               </div>
               <div id="networkMapContainer" class="network-map-box"></div>
@@ -97,7 +99,7 @@
                 <h2>Cross-Facility Inventory &amp; Risk Matrix</h2>
                 <p class="card-desc">Real-time digital stock levels, predicted Days-of-Stock (DOS), and expiry alerts across all facilities</p>
               </div>
-              <button id="approveAllTopBtn" class="btn btn-primary btn-sm">Authorize All AI Transfers</button>
+              <button type="button" id="approveAllTopBtn" class="btn btn-primary btn-sm">Authorize All AI Transfers</button>
             </div>
             <div class="table-wrap" id="matrixContainer"></div>
           </div>
@@ -114,7 +116,7 @@
         </section>
 
         <!-- TAB 2: Predictive Stockouts -->
-        <section id="tab-stockouts" class="tab-panel">
+        <section id="tab-stockouts" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-stockouts" tabindex="0" hidden>
           <div class="card">
             <div class="card-header">
               <div>
@@ -122,6 +124,7 @@
                 <p class="card-desc">Recency-weighted demand forecasting with trend slope, surge detection, and confidence intervals</p>
               </div>
               <div class="filter-row">
+                <label for="stockoutRiskFilter" class="sr-only">Filter stockouts by risk level</label>
                 <select id="stockoutRiskFilter" class="select-input">
                   <option value="ALL">All Risk Levels</option>
                   <option value="CRITICAL">Critical / Stockout</option>
@@ -135,7 +138,7 @@
         </section>
 
         <!-- TAB 3: Expiry Intelligence -->
-        <section id="tab-expiry" class="tab-panel">
+        <section id="tab-expiry" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-expiry" tabindex="0" hidden>
           <div class="card">
             <div class="card-header">
               <div>
@@ -148,14 +151,14 @@
         </section>
 
         <!-- TAB 4: Smart Redistribution -->
-        <section id="tab-redistribution" class="tab-panel">
+        <section id="tab-redistribution" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-redistribution" tabindex="0" hidden>
           <div class="card">
             <div class="card-header">
               <div>
                 <h2>Smart Resource Redistribution Proposals</h2>
                 <p class="card-desc">Matches surplus &amp; near-expiry stock to shortage facilities while verifying cold-chain, transit, and safety-buffer constraints</p>
               </div>
-              <button id="approveAllTabBtn" class="btn btn-primary btn-sm">Authorize All Proposals</button>
+              <button type="button" id="approveAllTabBtn" class="btn btn-primary btn-sm">Authorize All Proposals</button>
             </div>
             <div id="proposalsContainer" class="proposals-list"></div>
           </div>
@@ -183,7 +186,7 @@
         </section>
 
         <!-- TAB 5: Procurement Planner -->
-        <section id="tab-procurement" class="tab-panel">
+        <section id="tab-procurement" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-procurement" tabindex="0" hidden>
           <div class="card">
             <div class="card-header">
               <div>
@@ -207,7 +210,7 @@
       </div>
 
       <!-- Right Sidebar: AI Decision Intelligence Copilot & Event Feed -->
-      <aside class="workspace-sidebar">
+      <aside class="workspace-sidebar" aria-label="AI Decision Copilot and Audit Log">
         <div class="card copilot-card">
           <div class="card-header">
             <div>
@@ -217,17 +220,18 @@
             <span class="ai-pill" id="copilotModeBadge">Explainable AI</span>
           </div>
 
-          <div class="quick-prompts" id="quickPromptsContainer">
-            <button class="chip-btn" data-query="Why is Facility A running out of Medicine X?">Why Facility A Med X?</button>
-            <button class="chip-btn" data-query="Which medicine runs out first?">Runs out first?</button>
-            <button class="chip-btn" data-query="What if we approve all transfers?">What-if ROI?</button>
-            <button class="chip-btn" data-query="How do you predict stockouts?">Methodology</button>
+          <div class="quick-prompts" id="quickPromptsContainer" aria-label="Suggested AI queries">
+            <button type="button" class="chip-btn" data-query="Why is Facility A running out of Medicine X?">Why Facility A Med X?</button>
+            <button type="button" class="chip-btn" data-query="Which medicine runs out first?">Runs out first?</button>
+            <button type="button" class="chip-btn" data-query="What if we approve all transfers?">What-if ROI?</button>
+            <button type="button" class="chip-btn" data-query="How do you predict stockouts?">Methodology</button>
           </div>
 
-          <div id="copilotMessages" class="copilot-messages"></div>
+          <div id="copilotMessages" class="copilot-messages" role="log" aria-live="polite" aria-relevant="additions" aria-label="AI Copilot conversation"></div>
 
           <form id="copilotForm" class="copilot-form">
-            <input id="copilotInput" type="text" placeholder="Ask about a facility, medicine, or expiry..." autocomplete="off" />
+            <label for="copilotInput" class="sr-only">Ask a question about supply-chain inventory, stockouts, or redistribution</label>
+            <input id="copilotInput" type="text" placeholder="Ask about a facility, medicine, or expiry..." autocomplete="off" maxlength="500" />
             <button type="submit" class="btn btn-primary btn-sm">Ask</button>
           </form>
         </div>
@@ -246,43 +250,49 @@
   </main>
 
   <!-- Simulation Event Modal -->
-  <div id="simModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="simModalTitle">
+  <div id="simModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="simModalTitle" hidden>
     <div class="modal-card">
       <div class="modal-header">
         <h3 id="simModalTitle">Simulate Supply-Chain Event</h3>
-        <button id="closeSimModalBtn" class="btn btn-ghost btn-sm" aria-label="Close">&times;</button>
+        <button type="button" id="closeSimModalBtn" class="btn btn-ghost btn-sm" aria-label="Close simulation dialog">&times;</button>
       </div>
       <div class="modal-body">
-        <div class="sim-section">
+        <section class="sim-section">
           <h4>1. Inject Demand Surge</h4>
           <p class="card-desc">Simulate a sudden outbreak or spike in consumption over the past 5 days.</p>
           <div class="form-row">
+            <label for="surgeFacilitySelect" class="sr-only">Surge target facility</label>
             <select id="surgeFacilitySelect" class="select-input"></select>
+            <label for="surgeMedicineSelect" class="sr-only">Surge target medicine</label>
             <select id="surgeMedicineSelect" class="select-input"></select>
+            <label for="surgeMultiplierSelect" class="sr-only">Surge multiplier</label>
             <select id="surgeMultiplierSelect" class="select-input">
               <option value="1.5">+50% Surge</option>
               <option value="2.0" selected>+100% Surge (2x)</option>
               <option value="3.0">+200% Surge (3x)</option>
             </select>
-            <button id="triggerSurgeBtn" class="btn btn-primary btn-sm">Apply Surge</button>
+            <button type="button" id="triggerSurgeBtn" class="btn btn-primary btn-sm">Apply Surge</button>
           </div>
-        </div>
+        </section>
         <hr class="divider-hr" />
-        <div class="sim-section">
+        <section class="sim-section">
           <h4>2. Manual Inventory Adjustment</h4>
           <p class="card-desc">Add emergency stock or deduct damaged/lost units at any facility.</p>
           <div class="form-row">
+            <label for="adjFacilitySelect" class="sr-only">Adjustment target facility</label>
             <select id="adjFacilitySelect" class="select-input"></select>
+            <label for="adjMedicineSelect" class="sr-only">Adjustment target medicine</label>
             <select id="adjMedicineSelect" class="select-input"></select>
+            <label for="adjQtyInput" class="sr-only">Quantity delta</label>
             <input id="adjQtyInput" type="number" class="text-input" value="25" step="5" />
-            <button id="triggerAdjustBtn" class="btn btn-secondary btn-sm">Adjust Units</button>
+            <button type="button" id="triggerAdjustBtn" class="btn btn-secondary btn-sm">Adjust Units</button>
           </div>
-        </div>
+        </section>
       </div>
     </div>
   </div>
 
-  <div id="toastContainer" class="toast-container"></div>
+  <div id="toastContainer" class="toast-container" role="status" aria-live="polite" aria-atomic="true"></div>
 
   <script type="module" src="/js/app.js"></script>
 </body>

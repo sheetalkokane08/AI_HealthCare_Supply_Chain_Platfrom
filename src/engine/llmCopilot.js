@@ -1,5 +1,7 @@
 const { analyzeSupplyChain, answerIntelligenceQuery } = require('./intelligence');
 
+const ALLOWED_MODEL_RE = /^[a-zA-Z0-9._-]+$/;
+
 /**
  * Compact supply-chain telemetry context for LLM grounding.
  * Keeps token footprint small while preserving every facility, batch, transfer, and PO metric.
@@ -69,16 +71,18 @@ function buildGroundingContext(snapshot) {
 
 /**
  * Hybrid AI Copilot:
- * - If GEMINI_API_KEY is configured (and not disabled via options), calls Gemini REST API
- *   with live supply-chain telemetry and conversation history so it can answer any question.
+ * - If GEMINI_API_KEY is configured, calls Gemini REST API with live supply-chain telemetry
+ *   (passing the API key via header rather than URL query string).
  * - Otherwise (or on API error/timeout), falls back cleanly to the local multi-intent engine.
  */
 async function queryHybridCopilot(state, rawQuery, history = [], options = {}) {
   const apiKey = options.apiKey ?? process.env.GEMINI_API_KEY;
-  const model = options.model ?? process.env.GEMINI_MODEL ?? 'gemini-2.5-flash';
+  const rawModel = options.model ?? process.env.GEMINI_MODEL ?? 'gemini-2.5-flash';
+  const model = ALLOWED_MODEL_RE.test(String(rawModel)) ? String(rawModel) : 'gemini-2.5-flash';
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
 
-  const localResult = answerIntelligenceQuery(state, rawQuery, history);
+  const snapshot = options.snapshot || analyzeSupplyChain(state);
+  const localResult = answerIntelligenceQuery(state, rawQuery, history, snapshot);
 
   if (!apiKey || typeof fetchImpl !== 'function' || !String(rawQuery || '').trim()) {
     return {
@@ -87,7 +91,6 @@ async function queryHybridCopilot(state, rawQuery, history = [], options = {}) {
     };
   }
 
-  const snapshot = analyzeSupplyChain(state);
   const grounding = buildGroundingContext(snapshot);
 
   const systemInstruction = [
@@ -103,12 +106,12 @@ async function queryHybridCopilot(state, rawQuery, history = [], options = {}) {
     if (!turn || !turn.text) continue;
     contents.push({
       role: turn.role === 'user' ? 'user' : 'model',
-      parts: [{ text: String(turn.text) }]
+      parts: [{ text: String(turn.text).slice(0, 1000) }]
     });
   }
   contents.push({
     role: 'user',
-    parts: [{ text: String(rawQuery) }]
+    parts: [{ text: String(rawQuery).slice(0, 1000) }]
   });
 
   const controller = new AbortController();
@@ -117,11 +120,14 @@ async function queryHybridCopilot(state, rawQuery, history = [], options = {}) {
   try {
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
       model
-    )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    )}:generateContent`;
 
     const response = await fetchImpl(endpoint, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': String(apiKey)
+      },
       signal: controller.signal,
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: systemInstruction }] },
@@ -160,10 +166,14 @@ async function queryHybridCopilot(state, rawQuery, history = [], options = {}) {
       ]
     };
   } catch (err) {
+    const safeReason = err && err.name === 'AbortError'
+      ? 'Gemini API request timed out'
+      : String(err?.message || 'LLM request failed').replace(/key=[^&\s]+/gi, 'key=***');
+
     return {
       ...localResult,
       mode: 'local-fallback',
-      fallbackReason: err.message
+      fallbackReason: safeReason
     };
   } finally {
     clearTimeout(timeout);

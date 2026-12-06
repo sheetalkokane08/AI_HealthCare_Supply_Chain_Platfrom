@@ -3,13 +3,18 @@ const assert = require('node:assert/strict');
 const { Readable } = require('node:stream');
 const { createScenarioState } = require('../data/scenarios');
 const {
+  analyzeRecord,
   analyzeSupplyChain,
   executeTransferProposal,
+  executeAllTransfers,
   approvePurchaseOrder,
   advanceSimulationDays,
   injectDemandSurge,
-  answerIntelligenceQuery
+  adjustInventory,
+  answerIntelligenceQuery,
+  findRoute
 } = require('../src/engine/intelligence');
+const { appendAuditLog, LIMITS } = require('../src/engine/utils');
 const { createRequestHandler } = require('../server');
 const { queryHybridCopilot } = require('../src/engine/llmCopilot');
 
@@ -241,4 +246,78 @@ test('Hybrid Gemini copilot uses live API when key is configured and falls back 
   assert.equal(fallbackRes.mode, 'local-fallback');
   assert.equal(fallbackRes.intent, 'RANKINGS');
   assert.ok(fallbackRes.answer.includes('Medicine X'));
+});
+
+test('adjustInventory deducts in FEFO order, adds batches, and rejects invalid deltas', () => {
+  const state = createScenarioState('triad');
+  const facBMedX = state.inventory.find((r) => r.facilityId === 'FAC-B' && r.medicineId === 'MED-X');
+  assert.equal(facBMedX.batches[0].batchId, 'BX-B201');
+
+  const deduct = adjustInventory(state, { facilityId: 'FAC-B', medicineId: 'MED-X', quantityDelta: -20 });
+  assert.equal(deduct.ok, true);
+  assert.equal(facBMedX.batches.find((b) => b.batchId === 'BX-B201').quantity, 25);
+
+  const addRes = adjustInventory(state, {
+    facilityId: 'FAC-A',
+    medicineId: 'MED-X',
+    quantityDelta: 15,
+    expiryOffsetDays: 45
+  });
+  assert.equal(addRes.ok, true);
+  const after = analyzeSupplyChain(state);
+  const facAMedX = after.analyses.find((a) => a.facilityId === 'FAC-A' && a.medicineId === 'MED-X');
+  assert.equal(facAMedX.usableStock, 20);
+
+  const badDelta = adjustInventory(state, { facilityId: 'FAC-A', medicineId: 'MED-X', quantityDelta: 0 });
+  assert.equal(badDelta.ok, false);
+  assert.equal(badDelta.status, 400);
+
+  const missing = adjustInventory(state, { facilityId: 'FAC-NONE', medicineId: 'MED-X', quantityDelta: 5 });
+  assert.equal(missing.ok, false);
+  assert.equal(missing.status, 404);
+});
+
+test('executeAllTransfers executes all valid proposals in one pass', () => {
+  const state = createScenarioState('triad');
+  const executed = executeAllTransfers(state);
+  assert.ok(executed.length >= 2);
+  const after = analyzeSupplyChain(state);
+  assert.equal(after.intelligence.summary.criticalStockoutsCount, 0);
+});
+
+test('findRoute resolves self-routes, direct links, 2-hop relays, and unreachable pairs', () => {
+  const routes = [
+    { from: 'A', to: 'B', distanceKm: 10, transitHours: 1, costPerTransfer: 20, vehicleType: 'Van' },
+    { from: 'B', to: 'C', distanceKm: 15, transitHours: 1.5, costPerTransfer: 25, vehicleType: 'Van' }
+  ];
+  assert.equal(findRoute(routes, 'A', 'A').hops, 0);
+  assert.equal(findRoute(routes, 'B', 'A').hops, 1);
+  const relay = findRoute(routes, 'A', 'C');
+  assert.equal(relay.hops, 2);
+  assert.equal(relay.distanceKm, 25);
+  assert.equal(findRoute(routes, 'A', 'Z'), null);
+});
+
+test('analyzeRecord handles empty stock, expired batches, and zero history safely', () => {
+  const facility = { id: 'F1', name: 'Test Clinic', shortName: 'Test', hasColdChain: true };
+  const medicine = { id: 'M1', name: 'Med', unit: 'units', unitCost: 10, coldChainRequired: false, safetyStockDays: 7 };
+  const rec = {
+    facilityId: 'F1',
+    medicineId: 'M1',
+    batches: [{ batchId: 'EXP-1', quantity: 12, expiryOffsetDays: -2 }],
+    consumptionHistory: []
+  };
+  const analyzed = analyzeRecord(rec, facility, medicine, 0, '2026-12-05');
+  assert.equal(analyzed.usableStock, 0);
+  assert.equal(analyzed.expiredStock, 12);
+  assert.equal(analyzed.riskLevel, 'STOCKOUT');
+  assert.equal(analyzed.batches[0].expiryStatus, 'EXPIRED');
+});
+
+test('appendAuditLog caps log entries at MAX_AUDIT_LOG_ENTRIES', () => {
+  const state = createScenarioState('triad');
+  for (let i = 0; i < LIMITS.MAX_AUDIT_LOG_ENTRIES + 50; i++) {
+    appendAuditLog(state, 'TEST', `Entry ${i}`);
+  }
+  assert.equal(state.auditLog.length, LIMITS.MAX_AUDIT_LOG_ENTRIES);
 });

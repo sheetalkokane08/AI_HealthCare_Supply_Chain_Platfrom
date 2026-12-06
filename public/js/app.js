@@ -1,18 +1,13 @@
-import { renderNetworkMapSvg, renderForecastChartSvg } from './charts.js';
+import { renderNetworkMapSvg, renderForecastChartSvg, esc } from './charts.js';
 
 let snapshot = null;
 let selectedCell = { facilityId: null, medicineId: null };
 let copilotHistory = [];
+let analysisByKey = new Map();
+let lastPopulatedScenarioId = null;
+let lastFocusedBeforeModal = null;
 
 const $ = (id) => document.getElementById(id);
-
-function esc(str) {
-  return String(str ?? '')
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;');
-}
 
 function showToast(message) {
   const el = document.createElement('div');
@@ -32,6 +27,24 @@ async function apiCall(url, options = {}) {
     throw new Error(json.error || 'Request failed');
   }
   return json;
+}
+
+async function runWithBusyButton(button, fn) {
+  if (!button || button.disabled) return;
+  button.disabled = true;
+  try {
+    await fn();
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function rebuildAnalysisIndex() {
+  analysisByKey = new Map(
+    snapshot.analyses.map((a) => [`${a.facilityId}::${a.medicineId}`, a])
+  );
 }
 
 function renderKpis() {
@@ -83,32 +96,34 @@ function renderKpis() {
 
 function renderMatrix() {
   const facilities = snapshot.facilities;
-  let html = `<table><thead><tr><th>Medicine</th>`;
+  let html = `<table><caption class="sr-only">Cross-Facility Inventory and Risk Matrix</caption><thead><tr><th scope="col">Medicine</th>`;
   for (const f of facilities) {
-    html += `<th>${esc(f.shortName)}<br><span style="font-weight:400;text-transform:none;">${esc(f.type)}</span></th>`;
+    html += `<th scope="col">${esc(f.shortName)}<span class="th-sub">${esc(f.type)}</span></th>`;
   }
   html += `</tr></thead><tbody>`;
 
   for (const row of snapshot.matrix) {
-    html += `<tr><td><strong>${esc(row.medicineName)}</strong><br><span style="font-size:0.75rem;color:#64748b;">${row.coldChainRequired ? 'Cold-Chain (2-8°C)' : 'Ambient'}</span></td>`;
+    html += `<tr><td><strong>${esc(row.medicineName)}</strong><span class="med-meta">${row.coldChainRequired ? 'Cold-Chain (2-8°C)' : 'Ambient'}</span></td>`;
     for (const f of facilities) {
       const cell = row.cells[f.id];
       if (!cell) {
-        html += `<td style="color:#94a3b8;">—</td>`;
+        html += `<td class="cell-muted">—</td>`;
         continue;
       }
       const isSelected = selectedCell.facilityId === f.id && selectedCell.medicineId === row.medicineId;
+      const dosText = cell.daysUntilStockout < 99 ? `${cell.daysUntilStockout} days` : 'Healthy';
+      const cellLabel = `${f.shortName}, ${row.medicineName}: ${cell.usableStock} ${row.unit}, ${dosText} cover, ${cell.riskLevel}`;
       html += `<td>
-        <div class="matrix-cell ${isSelected ? 'selected' : ''}" data-fac="${esc(f.id)}" data-med="${esc(row.medicineId)}">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+        <button type="button" class="matrix-cell ${isSelected ? 'selected' : ''}" data-fac="${esc(f.id)}" data-med="${esc(row.medicineId)}" aria-pressed="${isSelected}" aria-label="${esc(cellLabel)}">
+          <span class="cell-head-row">
             <span class="matrix-qty">${cell.usableStock} ${esc(row.unit)}</span>
             <span class="badge badge-${esc(cell.riskLevel)}">${cell.daysUntilStockout < 99 ? `${cell.daysUntilStockout}d` : 'OK'}</span>
-          </div>
-          <div class="matrix-sub">
+          </span>
+          <span class="matrix-sub">
             Burn: ${cell.forecastedDailyDemand}/d
-            ${cell.projectedWastageUnits > 0 ? ` • <strong style="color:#b45309;">${cell.projectedWastageUnits} exp risk</strong>` : ''}
-          </div>
-        </div>
+            ${cell.projectedWastageUnits > 0 ? ` • <strong class="exp-risk-inline">${cell.projectedWastageUnits} exp risk</strong>` : ''}
+          </span>
+        </button>
       </td>`;
     }
     html += `</tr>`;
@@ -129,11 +144,8 @@ function renderMatrix() {
 }
 
 function renderDetailChart() {
-  let rec = snapshot.analyses.find(
-    (a) => a.facilityId === selectedCell.facilityId && a.medicineId === selectedCell.medicineId
-  );
+  let rec = analysisByKey.get(`${selectedCell.facilityId}::${selectedCell.medicineId}`);
   if (!rec) {
-    // Default to most urgent record
     rec = snapshot.analyses.slice().sort((a, b) => a.daysUntilStockout - b.daysUntilStockout)[0];
     if (rec) {
       selectedCell = { facilityId: rec.facilityId, medicineId: rec.medicineId };
@@ -188,8 +200,8 @@ function renderStockoutsTab() {
   if (filter === 'WARNING') rows = rows.filter((r) => r.riskLevel === 'WARNING');
   if (filter === 'HEALTHY') rows = rows.filter((r) => r.riskLevel === 'HEALTHY');
 
-  let html = `<table><thead><tr>
-    <th>Facility</th><th>Medicine</th><th>Usable Stock</th><th>7d / 30d Burn</th><th>Forecast Rate</th><th>Surge</th><th>Predicted Cover</th><th>Confidence</th><th>Risk</th>
+  let html = `<table><caption class="sr-only">Predictive Stockout Intelligence Table</caption><thead><tr>
+    <th scope="col">Facility</th><th scope="col">Medicine</th><th scope="col">Usable Stock</th><th scope="col">7d / 30d Burn</th><th scope="col">Forecast Rate</th><th scope="col">Surge</th><th scope="col">Predicted Cover</th><th scope="col">Confidence</th><th scope="col">Risk</th>
   </tr></thead><tbody>`;
 
   for (const r of rows) {
@@ -199,8 +211,8 @@ function renderStockoutsTab() {
       <td><strong>${r.usableStock}</strong> ${esc(r.unit)}</td>
       <td>${r.avg7} / ${r.avg30}</td>
       <td><strong>${r.forecastedDailyDemand}/d</strong></td>
-      <td>${r.surgePct >= 10 ? `<span style="color:#d97706;font-weight:700;">+${r.surgePct}%</span>` : `${r.surgePct >= 0 ? '+' : ''}${r.surgePct}%`}</td>
-      <td><strong>${r.daysUntilStockout}d</strong>${r.stockoutDate ? `<br><span style="font-size:0.74rem;color:#64748b;">${esc(r.stockoutDate)}</span>` : ''}</td>
+      <td>${r.surgePct >= 10 ? `<span class="text-surge">+${r.surgePct}%</span>` : `${r.surgePct >= 0 ? '+' : ''}${r.surgePct}%`}</td>
+      <td><strong>${r.daysUntilStockout}d</strong>${r.stockoutDate ? `<span class="text-date-sub">${esc(r.stockoutDate)}</span>` : ''}</td>
       <td>${r.pessimisticDos}–${r.optimisticDos}d</td>
       <td><span class="badge badge-${esc(r.riskLevel)}">${esc(r.riskLevel)}</span></td>
     </tr>`;
@@ -218,8 +230,8 @@ function renderExpiryTab() {
   }
   allBatches.sort((a, b) => b.projectedUnusedUnits - a.projectedUnusedUnits || a.daysToExpiry - b.daysToExpiry);
 
-  let html = `<table><thead><tr>
-    <th>Batch ID</th><th>Facility</th><th>Medicine</th><th>Batch Qty</th><th>Expiry Date</th><th>Days Left</th><th>Projected Unused</th><th>Wastage Risk ($)</th><th>Status &amp; Action</th>
+  let html = `<table><caption class="sr-only">Medicine Batch Expiry Intelligence Table</caption><thead><tr>
+    <th scope="col">Batch ID</th><th scope="col">Facility</th><th scope="col">Medicine</th><th scope="col">Batch Qty</th><th scope="col">Expiry Date</th><th scope="col">Days Left</th><th scope="col">Projected Unused</th><th scope="col">Wastage Risk ($)</th><th scope="col">Status &amp; Action</th>
   </tr></thead><tbody>`;
 
   for (const b of allBatches) {
@@ -240,7 +252,7 @@ function renderExpiryTab() {
       <td>${esc(b.expiryDate)}</td>
       <td>${b.daysToExpiry}d</td>
       <td><strong>${b.projectedUnusedUnits}</strong> ${esc(b.unit)}</td>
-      <td>${b.projectedWastageValue > 0 ? `<strong style="color:#dc2626;">$${b.projectedWastageValue.toFixed(2)}</strong>` : '$0.00'}</td>
+      <td>${b.projectedWastageValue > 0 ? `<strong class="text-wastage-risk">$${b.projectedWastageValue.toFixed(2)}</strong>` : '$0.00'}</td>
       <td><span class="badge badge-${esc(b.expiryStatus)}">${esc(action)}</span></td>
     </tr>`;
   }
@@ -263,16 +275,16 @@ function renderRedistributionTab() {
           <div class="proposal-route">
             <span class="badge badge-${esc(p.priority)}">${esc(p.priority)}</span>
             <span>${esc(p.fromFacilityName)} &rarr; ${esc(p.toFacilityName)}</span>
-            <span style="color:#2563eb;">${p.quantity} ${esc(p.unit)} of ${esc(p.medicineName)}</span>
+            <span class="text-transfer-qty">${p.quantity} ${esc(p.unit)} of ${esc(p.medicineName)}</span>
           </div>
           <div class="proposal-metrics">
             <span>Batch: <code>${esc(p.batchId)}</code> (exp ${p.batchDaysToExpiry}d)</span>
             <span>Route: ${p.distanceKm} km • ${p.transitHours}h (${esc(p.vehicleType)})</span>
             <span>Recipient Cover: <strong>${p.recipientDosBefore}d &rarr; ${p.recipientDosAfter}d</strong></span>
             <span>Donor Safe Cover: <strong>${p.donorDosAfter}d</strong></span>
-            <span>Wastage Rescued: <strong style="color:#059669;">$${p.wastageValueSaved.toFixed(2)}</strong> (Transit $${p.transferCost})</span>
+            <span>Wastage Rescued: <strong class="text-wastage-saved">$${p.wastageValueSaved.toFixed(2)}</strong> (Transit $${p.transferCost})</span>
           </div>
-          <p style="font-size:0.8rem;color:#475569;margin-top:6px;">${esc(p.rationale)}</p>
+          <p class="proposal-rationale">${esc(p.rationale)}</p>
           <div class="constraint-chips">
             ${p.constraintsVerified.coldChainCompatible ? '<span class="constraint-ok">Cold-Chain Verified</span>' : ''}
             ${p.constraintsVerified.shelfLifeViableOnArrival ? '<span class="constraint-ok">Shelf-Life Viable</span>' : ''}
@@ -280,15 +292,15 @@ function renderRedistributionTab() {
           </div>
         </div>
         <div>
-          <button class="btn btn-primary approve-transfer-btn" data-id="${esc(p.id)}">Authorize &amp; Dispatch</button>
+          <button type="button" class="btn btn-primary approve-transfer-btn" data-id="${esc(p.id)}">Authorize &amp; Dispatch</button>
         </div>
       </div>`
       )
       .join('');
 
     $('proposalsContainer').querySelectorAll('.approve-transfer-btn').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        try {
+      btn.addEventListener('click', () =>
+        runWithBusyButton(btn, async () => {
           const res = await apiCall('/api/transfers/approve', {
             method: 'POST',
             body: JSON.stringify({ proposalId: btn.getAttribute('data-id') })
@@ -296,29 +308,25 @@ function renderRedistributionTab() {
           snapshot = res.data;
           renderAll();
           showToast('Transfer authorized and inventory updated.');
-        } catch (err) {
-          showToast(err.message);
-        }
-      });
+        })
+      );
     });
   }
 
-  // Blocked routes
   if (!snapshot.blockedRoutes.length) {
     $('blockedRoutesContainer').innerHTML = `<div class="empty-state">No constraint blocks detected.</div>`;
   } else {
     $('blockedRoutesContainer').innerHTML = snapshot.blockedRoutes
-      .map((b) => `<div class="audit-item" style="margin-bottom:8px;border-left:3px solid #dc2626;"><strong>${esc(b.medicineName)}</strong>: ${esc(b.reason)}</div>`)
+      .map((b) => `<div class="audit-item audit-item-spaced audit-blocked"><strong>${esc(b.medicineName)}</strong>: ${esc(b.reason)}</div>`)
       .join('');
   }
 
-  // Executed transfers
   if (!snapshot.approvedTransfers.length) {
     $('approvedTransfersContainer').innerHTML = `<div class="empty-state">No transfers dispatched yet in this simulation.</div>`;
   } else {
     $('approvedTransfersContainer').innerHTML = snapshot.approvedTransfers
       .map(
-        (t) => `<div class="audit-item" style="margin-bottom:8px;">
+        (t) => `<div class="audit-item audit-item-spaced">
           <span class="badge badge-AUTHORIZED_DISPATCHED">DISPATCHED</span>
           <strong>${t.quantity} ${esc(t.unit)} ${esc(t.medicineName)}</strong> (${esc(t.fromFacilityName)} &rarr; ${esc(t.toFacilityName)}) on ${esc(t.executedDate)}
         </div>`
@@ -334,8 +342,8 @@ function renderProcurementTab() {
   if (!pos.length) {
     $('procurementContainer').innerHTML = `<div class="empty-state">All facilities are above reorder thresholds after planned redistributions.</div>`;
   } else {
-    let html = `<table><thead><tr>
-      <th>Urgency</th><th>Facility</th><th>Medicine</th><th>Current Stock</th><th>Net Transfer Adj</th><th>Effective Cover</th><th>Reorder Pt</th><th>Order Qty</th><th>Est. Cost</th><th>ETA</th><th>Action</th>
+    let html = `<table><caption class="sr-only">Procurement Recommendations Table</caption><thead><tr>
+      <th scope="col">Urgency</th><th scope="col">Facility</th><th scope="col">Medicine</th><th scope="col">Current Stock</th><th scope="col">Net Transfer Adj</th><th scope="col">Effective Cover</th><th scope="col">Reorder Pt</th><th scope="col">Order Qty</th><th scope="col">Est. Cost</th><th scope="col">ETA</th><th scope="col">Action</th>
     </tr></thead><tbody>`;
 
     for (const po of pos) {
@@ -350,15 +358,15 @@ function renderProcurementTab() {
         <td><strong>${po.recommendedQty}</strong> ${esc(po.unit)}</td>
         <td>$${po.estimatedCost.toFixed(2)}</td>
         <td>${esc(po.expectedArrivalDate)} (${po.supplierLeadTimeDays}d)</td>
-        <td><button class="btn btn-primary btn-sm approve-po-btn" data-id="${esc(po.id)}">Issue PO</button></td>
+        <td><button type="button" class="btn btn-primary btn-sm approve-po-btn" data-id="${esc(po.id)}">Issue PO</button></td>
       </tr>`;
     }
     html += `</tbody></table>`;
     $('procurementContainer').innerHTML = html;
 
     $('procurementContainer').querySelectorAll('.approve-po-btn').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        try {
+      btn.addEventListener('click', () =>
+        runWithBusyButton(btn, async () => {
           const res = await apiCall('/api/procurement/approve', {
             method: 'POST',
             body: JSON.stringify({ poId: btn.getAttribute('data-id') })
@@ -366,10 +374,8 @@ function renderProcurementTab() {
           snapshot = res.data;
           renderAll();
           showToast(`Purchase order issued (${res.purchaseOrder.id}).`);
-        } catch (err) {
-          showToast(err.message);
-        }
-      });
+        })
+      );
     });
   }
 
@@ -377,7 +383,9 @@ function renderProcurementTab() {
   if (!history.length) {
     $('poHistoryContainer').innerHTML = `<div class="empty-state">No supplier purchase orders issued yet.</div>`;
   } else {
-    let html = `<table><thead><tr><th>PO ID</th><th>Facility</th><th>Medicine</th><th>Qty</th><th>Cost</th><th>Ordered</th><th>ETA</th><th>Status</th></tr></thead><tbody>`;
+    let html = `<table><caption class="sr-only">Purchase Order History Table</caption><thead><tr>
+      <th scope="col">PO ID</th><th scope="col">Facility</th><th scope="col">Medicine</th><th scope="col">Qty</th><th scope="col">Cost</th><th scope="col">Ordered</th><th scope="col">ETA</th><th scope="col">Status</th>
+    </tr></thead><tbody>`;
     for (const h of history) {
       html += `<tr>
         <td><code>${esc(h.id)}</code></td>
@@ -407,6 +415,9 @@ function renderAuditLog() {
 }
 
 function populateModalSelects() {
+  if (lastPopulatedScenarioId === snapshot.scenarioId) return;
+  lastPopulatedScenarioId = snapshot.scenarioId;
+
   const facOptions = snapshot.facilities
     .map((f) => `<option value="${esc(f.id)}">${esc(f.shortName)}</option>`)
     .join('');
@@ -432,6 +443,7 @@ function handleSelectFacility(facId) {
 }
 
 function renderAll() {
+  rebuildAnalysisIndex();
   $('scenarioSelect').value = snapshot.scenarioId;
   $('simDateText').textContent = snapshot.currentDate;
   $('simDayText').textContent = `Day ${snapshot.simulationDay}`;
@@ -468,7 +480,7 @@ function renderCopilotSuggestions(suggestions = []) {
   if (!box) return;
   box.innerHTML = suggestions
     .slice(0, 4)
-    .map((q) => `<button class="chip-btn" data-query="${esc(q)}">${esc(q)}</button>`)
+    .map((q) => `<button type="button" class="chip-btn" data-query="${esc(q)}">${esc(q)}</button>`)
     .join('');
   box.querySelectorAll('.chip-btn').forEach((btn) => {
     btn.addEventListener('click', () => askCopilot(btn.getAttribute('data-query')));
@@ -497,25 +509,54 @@ async function askCopilot(queryText) {
   }
 }
 
-async function approveAllTransfers() {
-  try {
-    const res = await apiCall('/api/transfers/approve-all', { method: 'POST', body: '{}' });
-    snapshot = res.data;
-    renderAll();
-    showToast(`Authorized ${res.executedCount} AI redistribution transfer(s).`);
-  } catch (err) {
-    showToast(err.message);
+function activateTab(tab) {
+  const tabs = Array.from(document.querySelectorAll('.tab'));
+  tabs.forEach((t) => {
+    const isTarget = t === tab;
+    t.classList.toggle('active', isTarget);
+    t.setAttribute('aria-selected', String(isTarget));
+    t.setAttribute('tabindex', isTarget ? '0' : '-1');
+    const panel = $(`tab-${t.getAttribute('data-tab')}`);
+    if (panel) {
+      panel.classList.toggle('active', isTarget);
+      panel.hidden = !isTarget;
+    }
+  });
+}
+
+function openSimModal() {
+  lastFocusedBeforeModal = document.activeElement;
+  const modal = $('simModal');
+  modal.classList.remove('hidden');
+  modal.hidden = false;
+  $('surgeFacilitySelect').focus();
+}
+
+function closeSimModal() {
+  const modal = $('simModal');
+  modal.classList.add('hidden');
+  modal.hidden = true;
+  if (lastFocusedBeforeModal && typeof lastFocusedBeforeModal.focus === 'function') {
+    lastFocusedBeforeModal.focus();
   }
 }
 
 function wireEvents() {
-  // Tabs
-  document.querySelectorAll('.tab').forEach((tab) => {
-    tab.addEventListener('click', () => {
-      document.querySelectorAll('.tab').forEach((t) => t.classList.remove('active'));
-      document.querySelectorAll('.tab-panel').forEach((p) => p.classList.remove('active'));
-      tab.classList.add('active');
-      $(`tab-${tab.getAttribute('data-tab')}`).classList.add('active');
+  const tabs = Array.from(document.querySelectorAll('.tab'));
+  tabs.forEach((tab, idx) => {
+    tab.addEventListener('click', () => activateTab(tab));
+    tab.addEventListener('keydown', (e) => {
+      let nextIdx = null;
+      if (e.key === 'ArrowRight') nextIdx = (idx + 1) % tabs.length;
+      else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + tabs.length) % tabs.length;
+      else if (e.key === 'Home') nextIdx = 0;
+      else if (e.key === 'End') nextIdx = tabs.length - 1;
+
+      if (nextIdx !== null) {
+        e.preventDefault();
+        activateTab(tabs[nextIdx]);
+        tabs[nextIdx].focus();
+      }
     });
   });
 
@@ -532,39 +573,53 @@ function wireEvents() {
     await askCopilot('Executive briefing');
   });
 
-  $('resetScenarioBtn').addEventListener('click', async () => {
-    const res = await apiCall('/api/scenario', {
-      method: 'POST',
-      body: JSON.stringify({ scenarioId: snapshot.scenarioId })
-    });
-    snapshot = res.data;
-    selectedCell = { facilityId: null, medicineId: null };
-    renderAll();
-    showToast('Scenario reset to Day 0.');
-  });
+  $('resetScenarioBtn').addEventListener('click', () =>
+    runWithBusyButton($('resetScenarioBtn'), async () => {
+      const res = await apiCall('/api/scenario', {
+        method: 'POST',
+        body: JSON.stringify({ scenarioId: snapshot.scenarioId })
+      });
+      snapshot = res.data;
+      selectedCell = { facilityId: null, medicineId: null };
+      renderAll();
+      showToast('Scenario reset to Day 0.');
+    })
+  );
 
-  $('advance1Btn').addEventListener('click', async () => {
-    const res = await apiCall('/api/simulate/advance', {
-      method: 'POST',
-      body: JSON.stringify({ days: 1 })
-    });
-    snapshot = res.data;
-    renderAll();
-    showToast(`Advanced simulation to Day ${snapshot.simulationDay}.`);
-  });
+  $('advance1Btn').addEventListener('click', () =>
+    runWithBusyButton($('advance1Btn'), async () => {
+      const res = await apiCall('/api/simulate/advance', {
+        method: 'POST',
+        body: JSON.stringify({ days: 1 })
+      });
+      snapshot = res.data;
+      renderAll();
+      showToast(`Advanced simulation to Day ${snapshot.simulationDay}.`);
+    })
+  );
 
-  $('advance3Btn').addEventListener('click', async () => {
-    const res = await apiCall('/api/simulate/advance', {
-      method: 'POST',
-      body: JSON.stringify({ days: 3 })
-    });
-    snapshot = res.data;
-    renderAll();
-    showToast(`Advanced simulation 3 days to Day ${snapshot.simulationDay}.`);
-  });
+  $('advance3Btn').addEventListener('click', () =>
+    runWithBusyButton($('advance3Btn'), async () => {
+      const res = await apiCall('/api/simulate/advance', {
+        method: 'POST',
+        body: JSON.stringify({ days: 3 })
+      });
+      snapshot = res.data;
+      renderAll();
+      showToast(`Advanced simulation 3 days to Day ${snapshot.simulationDay}.`);
+    })
+  );
 
-  $('approveAllTopBtn').addEventListener('click', approveAllTransfers);
-  $('approveAllTabBtn').addEventListener('click', approveAllTransfers);
+  const handleApproveAll = (btn) =>
+    runWithBusyButton(btn, async () => {
+      const res = await apiCall('/api/transfers/approve-all', { method: 'POST', body: '{}' });
+      snapshot = res.data;
+      renderAll();
+      showToast(`Authorized ${res.executedCount} AI redistribution transfer(s).`);
+    });
+
+  $('approveAllTopBtn').addEventListener('click', () => handleApproveAll($('approveAllTopBtn')));
+  $('approveAllTabBtn').addEventListener('click', () => handleApproveAll($('approveAllTabBtn')));
   $('stockoutRiskFilter').addEventListener('change', renderStockoutsTab);
 
   // Copilot
@@ -579,12 +634,38 @@ function wireEvents() {
     btn.addEventListener('click', () => askCopilot(btn.getAttribute('data-query')));
   });
 
-  // Simulation Modal
-  $('openSimModalBtn').addEventListener('click', () => $('simModal').classList.remove('hidden'));
-  $('closeSimModalBtn').addEventListener('click', () => $('simModal').classList.add('hidden'));
+  // Simulation Modal with keyboard trap & Escape support
+  const modal = $('simModal');
+  $('openSimModalBtn').addEventListener('click', openSimModal);
+  $('closeSimModalBtn').addEventListener('click', closeSimModal);
+  modal.addEventListener('click', (e) => {
+    if (e.target === modal) closeSimModal();
+  });
+  modal.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      closeSimModal();
+      return;
+    }
+    if (e.key === 'Tab') {
+      const focusable = Array.from(
+        modal.querySelectorAll('button, select, input, [tabindex]:not([tabindex="-1"])')
+      ).filter((el) => !el.disabled);
+      if (!focusable.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    }
+  });
 
-  $('triggerSurgeBtn').addEventListener('click', async () => {
-    try {
+  $('triggerSurgeBtn').addEventListener('click', () =>
+    runWithBusyButton($('triggerSurgeBtn'), async () => {
       const res = await apiCall('/api/simulate/surge', {
         method: 'POST',
         body: JSON.stringify({
@@ -594,16 +675,14 @@ function wireEvents() {
         })
       });
       snapshot = res.data;
-      $('simModal').classList.add('hidden');
+      closeSimModal();
       renderAll();
       showToast('Demand surge simulated — predictions updated.');
-    } catch (err) {
-      showToast(err.message);
-    }
-  });
+    })
+  );
 
-  $('triggerAdjustBtn').addEventListener('click', async () => {
-    try {
+  $('triggerAdjustBtn').addEventListener('click', () =>
+    runWithBusyButton($('triggerAdjustBtn'), async () => {
       const res = await apiCall('/api/inventory/adjust', {
         method: 'POST',
         body: JSON.stringify({
@@ -613,13 +692,11 @@ function wireEvents() {
         })
       });
       snapshot = res.data;
-      $('simModal').classList.add('hidden');
+      closeSimModal();
       renderAll();
       showToast('Inventory adjusted and AI intelligence recalculated.');
-    } catch (err) {
-      showToast(err.message);
-    }
-  });
+    })
+  );
 }
 
 async function init() {

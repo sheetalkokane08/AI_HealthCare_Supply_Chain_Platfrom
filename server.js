@@ -1,19 +1,27 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
-const { createScenarioState, listScenarioMeta, addDays } = require('./data/scenarios');
+const crypto = require('crypto');
+const {
+  SCENARIO_DEFINITIONS,
+  createScenarioState,
+  listScenarioMeta
+} = require('./data/scenarios');
 const {
   analyzeSupplyChain,
   executeTransferProposal,
+  executeAllTransfers,
   approvePurchaseOrder,
   advanceSimulationDays,
-  injectDemandSurge
+  injectDemandSurge,
+  adjustInventory
 } = require('./src/engine/intelligence');
 const { queryHybridCopilot } = require('./src/engine/llmCopilot');
 
-const PUBLIC_DIR = path.join(__dirname, 'public');
+const PUBLIC_DIR = path.resolve(__dirname, 'public');
+const MAX_JSON_BYTES = 64 * 1024;
 
-const MIME_TYPES = {
+const MIME_TYPES = Object.freeze({
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
@@ -21,69 +29,208 @@ const MIME_TYPES = {
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.ico': 'image/x-icon'
-};
+});
+
+const SECURITY_HEADERS = Object.freeze({
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'no-referrer',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cross-Origin-Resource-Policy': 'same-origin',
+  'Content-Security-Policy':
+    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+});
+
+class HttpError extends Error {
+  constructor(statusCode, message) {
+    super(message);
+    this.statusCode = statusCode;
+  }
+}
 
 function sendJson(res, statusCode, payload) {
   const body = JSON.stringify(payload);
   res.writeHead(statusCode, {
+    ...SECURITY_HEADERS,
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store'
   });
   res.end(body);
 }
 
+function sendText(res, statusCode, text) {
+  res.writeHead(statusCode, {
+    ...SECURITY_HEADERS,
+    'Content-Type': 'text/plain; charset=utf-8',
+    'Cache-Control': 'no-store'
+  });
+  res.end(text);
+}
+
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function hasUnsafeKeys(obj) {
+  return (
+    Object.prototype.hasOwnProperty.call(obj, '__proto__') ||
+    Object.prototype.hasOwnProperty.call(obj, 'constructor') ||
+    Object.prototype.hasOwnProperty.call(obj, 'prototype')
+  );
+}
+
 function readJsonBody(req) {
   return new Promise((resolve, reject) => {
-    let raw = '';
+    const chunks = [];
+    let totalBytes = 0;
+    let settled = false;
+
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
+
     req.on('data', (chunk) => {
-      raw += chunk;
-      if (raw.length > 1024 * 1024) {
-        reject(new Error('Payload too large'));
+      if (settled) return;
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      totalBytes += buf.length;
+      if (totalBytes > MAX_JSON_BYTES) {
+        if (typeof req.destroy === 'function') req.destroy();
+        fail(new HttpError(413, 'Payload too large'));
+        return;
       }
+      chunks.push(buf);
     });
+
     req.on('end', () => {
-      if (!raw.trim()) return resolve({});
+      if (settled) return;
+      settled = true;
+      const raw = Buffer.concat(chunks).toString('utf8').trim();
+      if (!raw) return resolve({});
       try {
-        resolve(JSON.parse(raw));
+        const parsed = JSON.parse(raw);
+        if (!isPlainObject(parsed) || hasUnsafeKeys(parsed)) {
+          return reject(new HttpError(400, 'JSON body must be a valid object'));
+        }
+        resolve(parsed);
       } catch {
-        reject(new Error('Invalid JSON payload'));
+        reject(new HttpError(400, 'Invalid JSON payload'));
       }
     });
-    req.on('error', reject);
+
+    req.on('error', (err) => fail(err));
   });
 }
 
-function serveStatic(reqPath, res) {
-  const cleanPath = reqPath === '/' ? '/index.html' : reqPath;
-  const resolved = path.resolve(PUBLIC_DIR, `.${cleanPath}`);
-  if (!resolved.startsWith(PUBLIC_DIR)) {
-    res.writeHead(403);
-    return res.end('Forbidden');
+function requireString(value, fieldName, maxLen = 100) {
+  if (typeof value !== 'string' || !value.trim() || value.length > maxLen) {
+    throw new HttpError(400, `Invalid ${fieldName}`);
+  }
+  return value.trim();
+}
+
+const staticCache = new Map();
+
+async function serveStatic(req, reqPath, res) {
+  let decodedPath;
+  try {
+    decodedPath = decodeURIComponent(reqPath);
+  } catch {
+    return sendText(res, 400, 'Bad request');
   }
 
-  fs.readFile(resolved, (err, content) => {
-    if (err) {
-      if (err.code === 'ENOENT') {
-        res.writeHead(404);
-        return res.end('Not found');
-      }
-      res.writeHead(500);
-      return res.end('Internal server error');
+  if (decodedPath.includes('\0')) {
+    return sendText(res, 400, 'Bad request');
+  }
+
+  const relativeInput = decodedPath === '/' ? 'index.html' : decodedPath.replace(/^\/+/, '');
+  const resolved = path.resolve(PUBLIC_DIR, relativeInput);
+  const rel = path.relative(PUBLIC_DIR, resolved);
+
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+    return sendText(res, 403, 'Forbidden');
+  }
+
+  let entry = staticCache.get(resolved);
+  if (!entry) {
+    let stat;
+    try {
+      stat = await fs.promises.stat(resolved);
+    } catch (err) {
+      if (err.code === 'ENOENT') return sendText(res, 404, 'Not found');
+      return sendText(res, 500, 'Internal server error');
     }
+
+    if (!stat.isFile()) {
+      return sendText(res, 404, 'Not found');
+    }
+
+    const content = await fs.promises.readFile(resolved);
     const ext = path.extname(resolved).toLowerCase();
-    res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
-    res.end(content);
+    const etag = `"${crypto.createHash('sha256').update(content).digest('hex').slice(0, 16)}"`;
+    entry = {
+      content,
+      contentType: MIME_TYPES[ext] || 'application/octet-stream',
+      etag
+    };
+    staticCache.set(resolved, entry);
+  }
+
+  const ifNoneMatch = req.headers && req.headers['if-none-match'];
+  if (ifNoneMatch === entry.etag) {
+    res.writeHead(304, {
+      ...SECURITY_HEADERS,
+      ETag: entry.etag,
+      'Cache-Control': 'public, max-age=300'
+    });
+    return res.end();
+  }
+
+  res.writeHead(200, {
+    ...SECURITY_HEADERS,
+    'Content-Type': entry.contentType,
+    ETag: entry.etag,
+    'Cache-Control': 'public, max-age=300'
   });
+  res.end(entry.content);
 }
 
 function createRequestHandler(initialScenario = 'triad') {
   let state = createScenarioState(initialScenario);
+  let cachedSnapshot = null;
+
+  const getSnapshot = () => {
+    if (!cachedSnapshot) {
+      cachedSnapshot = analyzeSupplyChain(state);
+    }
+    return cachedSnapshot;
+  };
+
+  const invalidateSnapshot = () => {
+    cachedSnapshot = null;
+  };
 
   return async (req, res) => {
-    const parsedUrl = new URL(req.url, 'http://localhost');
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(req.url || '/', 'http://localhost');
+    } catch {
+      return sendText(res, 400, 'Bad request');
+    }
     const pathname = parsedUrl.pathname;
 
     try {
+      if (req.method !== 'GET' && req.method !== 'POST') {
+        res.writeHead(405, {
+          ...SECURITY_HEADERS,
+          Allow: 'GET, POST',
+          'Content-Type': 'application/json; charset=utf-8'
+        });
+        return res.end(JSON.stringify({ error: 'Method not allowed' }));
+      }
+
       if (req.method === 'GET' && pathname === '/api/health') {
         return sendJson(res, 200, {
           status: 'ok',
@@ -100,133 +247,151 @@ function createRequestHandler(initialScenario = 'triad') {
       if (req.method === 'GET' && pathname === '/api/state') {
         return sendJson(res, 200, {
           scenarios: listScenarioMeta(),
-          data: analyzeSupplyChain(state)
+          data: getSnapshot()
         });
       }
 
       if (req.method === 'POST' && pathname === '/api/scenario') {
         const body = await readJsonBody(req);
-        const scenarioId = body.scenarioId === 'network' ? 'network' : 'triad';
+        const scenarioId = requireString(body.scenarioId, 'scenarioId', 40);
+        if (!Object.prototype.hasOwnProperty.call(SCENARIO_DEFINITIONS, scenarioId)) {
+          throw new HttpError(400, `Unknown scenarioId: ${scenarioId}`);
+        }
         state = createScenarioState(scenarioId);
+        invalidateSnapshot();
         return sendJson(res, 200, {
           scenarios: listScenarioMeta(),
-          data: analyzeSupplyChain(state)
+          data: getSnapshot()
         });
       }
 
       if (req.method === 'POST' && pathname === '/api/transfers/approve') {
         const body = await readJsonBody(req);
-        const result = executeTransferProposal(state, body.proposalId);
+        const proposalId = requireString(body.proposalId, 'proposalId', 120);
+        const result = executeTransferProposal(state, proposalId, getSnapshot());
         if (!result.ok) return sendJson(res, 400, { error: result.error });
+        invalidateSnapshot();
         return sendJson(res, 200, {
           transfer: result.transfer,
-          data: analyzeSupplyChain(state)
+          data: getSnapshot()
         });
       }
 
       if (req.method === 'POST' && pathname === '/api/transfers/approve-all') {
-        const snapshot = analyzeSupplyChain(state);
-        const executed = [];
-        for (const p of snapshot.redistributionProposals) {
-          const resTransfer = executeTransferProposal(state, p.id);
-          if (resTransfer.ok) executed.push(resTransfer.transfer);
-        }
+        await readJsonBody(req);
+        const executed = executeAllTransfers(state);
+        invalidateSnapshot();
         return sendJson(res, 200, {
           executedCount: executed.length,
-          data: analyzeSupplyChain(state)
+          data: getSnapshot()
         });
       }
 
       if (req.method === 'POST' && pathname === '/api/procurement/approve') {
         const body = await readJsonBody(req);
-        const result = approvePurchaseOrder(state, body.poId);
+        const poId = requireString(body.poId, 'poId', 120);
+        const result = approvePurchaseOrder(state, poId, getSnapshot());
         if (!result.ok) return sendJson(res, 400, { error: result.error });
+        invalidateSnapshot();
         return sendJson(res, 200, {
           purchaseOrder: result.purchaseOrder,
-          data: analyzeSupplyChain(state)
+          data: getSnapshot()
         });
       }
 
       if (req.method === 'POST' && pathname === '/api/simulate/advance') {
         const body = await readJsonBody(req);
-        const simResult = advanceSimulationDays(state, body.days || 1);
+        const rawDays = body.days === undefined ? 1 : Number(body.days);
+        if (!Number.isFinite(rawDays) || rawDays < 1 || rawDays > 30) {
+          throw new HttpError(400, 'days must be a number between 1 and 30');
+        }
+        const simResult = advanceSimulationDays(state, rawDays);
+        invalidateSnapshot();
         return sendJson(res, 200, {
           simulation: simResult,
-          data: analyzeSupplyChain(state)
+          data: getSnapshot()
         });
       }
 
       if (req.method === 'POST' && pathname === '/api/simulate/surge') {
         const body = await readJsonBody(req);
-        const result = injectDemandSurge(state, body);
+        const facilityId = requireString(body.facilityId, 'facilityId', 60);
+        const medicineId = requireString(body.medicineId, 'medicineId', 60);
+        const multiplier = body.multiplier === undefined ? 1.6 : Number(body.multiplier);
+        if (!Number.isFinite(multiplier) || multiplier < 1.1 || multiplier > 4.0) {
+          throw new HttpError(400, 'multiplier must be between 1.1 and 4.0');
+        }
+        const result = injectDemandSurge(state, { facilityId, medicineId, multiplier });
         if (!result.ok) return sendJson(res, 400, { error: result.error });
-        return sendJson(res, 200, { data: analyzeSupplyChain(state) });
+        invalidateSnapshot();
+        return sendJson(res, 200, { data: getSnapshot() });
       }
 
       if (req.method === 'POST' && pathname === '/api/inventory/adjust') {
         const body = await readJsonBody(req);
-        const rec = state.inventory.find(
-          (r) => r.facilityId === body.facilityId && r.medicineId === body.medicineId
-        );
-        if (!rec) return sendJson(res, 404, { error: 'Facility/medicine inventory record not found.' });
-        const delta = Number(body.quantityDelta);
-        if (!Number.isFinite(delta) || delta === 0) {
-          return sendJson(res, 400, { error: 'Provide a non-zero quantityDelta.' });
+        const facilityId = requireString(body.facilityId, 'facilityId', 60);
+        const medicineId = requireString(body.medicineId, 'medicineId', 60);
+        const quantityDelta = Number(body.quantityDelta);
+        const expiryOffsetDays =
+          body.expiryOffsetDays === undefined ? 60 : Number(body.expiryOffsetDays);
+        if (!Number.isFinite(expiryOffsetDays) || expiryOffsetDays < 1 || expiryOffsetDays > 730) {
+          throw new HttpError(400, 'expiryOffsetDays must be between 1 and 730');
         }
-        if (delta > 0) {
-          const offset = (state.simulationDay || 0) + Math.max(5, Number(body.expiryOffsetDays) || 60);
-          rec.batches.push({
-            batchId: `MAN-${Date.now().toString().slice(-4)}`,
-            quantity: delta,
-            expiryOffsetDays: offset,
-            expiryDate: addDays(state.baseDate, offset)
-          });
-        } else {
-          let toDeduct = Math.abs(delta);
-          rec.batches.sort((a, b) => a.expiryOffsetDays - b.expiryOffsetDays);
-          for (const b of rec.batches) {
-            if (toDeduct <= 0) break;
-            const take = Math.min(b.quantity, toDeduct);
-            b.quantity = Math.round((b.quantity - take) * 10) / 10;
-            toDeduct -= take;
-          }
-          rec.batches = rec.batches.filter((b) => b.quantity > 0);
-        }
-        state.auditLog.push({
-          id: `LOG-${state.auditLog.length + 1}`,
-          timestamp: `${addDays(state.baseDate, state.simulationDay || 0)}T14:00:00Z`,
-          day: state.simulationDay || 0,
-          type: 'INVENTORY_ADJUSTED',
-          message: `Manual inventory adjustment (${delta > 0 ? '+' : ''}${delta} units) for ${body.medicineId} at ${body.facilityId}.`
+        const result = adjustInventory(state, {
+          facilityId,
+          medicineId,
+          quantityDelta,
+          expiryOffsetDays
         });
-        return sendJson(res, 200, { data: analyzeSupplyChain(state) });
+        if (!result.ok) {
+          return sendJson(res, result.status || 400, { error: result.error });
+        }
+        invalidateSnapshot();
+        return sendJson(res, 200, { data: getSnapshot() });
       }
 
       if (req.method === 'POST' && pathname === '/api/ai/query') {
         const body = await readJsonBody(req);
-        const reply = await queryHybridCopilot(state, body.query, body.history);
+        const query = typeof body.query === 'string' ? body.query.slice(0, 1000) : '';
+        const rawHistory = Array.isArray(body.history) ? body.history.slice(-12) : [];
+        const safeHistory = rawHistory
+          .filter((item) => isPlainObject(item) && typeof item.text === 'string')
+          .map((item) => ({
+            role: item.role === 'user' ? 'user' : 'ai',
+            text: item.text.slice(0, 1000)
+          }));
+        const reply = await queryHybridCopilot(state, query, safeHistory, {
+          snapshot: getSnapshot()
+        });
         return sendJson(res, 200, reply);
       }
 
       if (req.method === 'GET' && !pathname.startsWith('/api/')) {
-        return serveStatic(pathname, res);
+        return await serveStatic(req, pathname, res);
       }
 
       return sendJson(res, 404, { error: 'Endpoint not found' });
     } catch (err) {
-      return sendJson(res, 500, { error: err.message || 'Internal error' });
+      if (err instanceof HttpError) {
+        return sendJson(res, err.statusCode, { error: err.message });
+      }
+      return sendJson(res, 500, { error: 'Internal server error' });
     }
   };
 }
 
 function createAppServer(initialScenario = 'triad') {
-  return http.createServer(createRequestHandler(initialScenario));
+  const server = http.createServer(createRequestHandler(initialScenario));
+  server.requestTimeout = 15000;
+  server.headersTimeout = 10000;
+  server.keepAliveTimeout = 5000;
+  return server;
 }
 
 if (require.main === module) {
   const explicitPort = process.env.PORT ? Number(process.env.PORT) : null;
   const startPort = explicitPort || 3456;
-  const bindHost = process.env.HOST || '0.0.0.0';
+  const bindHost = process.env.HOST || '127.0.0.1';
   const server = createAppServer('triad');
 
   function listenWithFallback(port, remainingAttempts) {
@@ -241,11 +406,11 @@ if (require.main === module) {
 
     server.listen(port, bindHost, () => {
       const addr = server.address();
-      console.log(`MedPulse AI Supply Intelligence Server running at http://127.0.0.1:${addr.port}`);
+      console.log(`MedPulse AI Supply Intelligence Server running at http://${bindHost}:${addr.port}`);
     });
   }
 
   listenWithFallback(startPort, 10);
 }
 
-module.exports = { createAppServer, createRequestHandler };
+module.exports = { createAppServer, createRequestHandler, HttpError };

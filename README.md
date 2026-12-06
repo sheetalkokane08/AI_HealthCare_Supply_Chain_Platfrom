@@ -71,16 +71,23 @@ medpulse-ai/
 │   └── scenarios.js          # Simulated facility networks, 30d consumption & batch records
 ├── src/
 │   └── engine/
-│       ├── intelligence.js   # Forecasting, FEFO expiry, redistribution, procurement & local AI
+│       ├── utils.js          # Stats, UTC date arithmetic, O(1) route lookup & bounded audit log
+│       ├── analytics.js      # Forecasting, FEFO expiry, redistribution & procurement planning
+│       ├── copilot.js        # Modular multi-intent explainable AI query engine
+│       ├── simulation.js     # Transfers, PO approvals, FEFO day-advance, surge & stock adjust
+│       ├── intelligence.js   # Public domain engine facade
 │       └── llmCopilot.js     # Optional Gemini Hybrid AI copilot with local fallback
 ├── public/
-│   ├── index.html            # Healthcare Supply Command Center UI
-│   ├── css/styles.css        # Clinical telemetry styling
+│   ├── index.html            # WCAG 2.1 AA Healthcare Supply Command Center UI
+│   ├── css/styles.css        # Clinical telemetry styling & strict CSP compliance
 │   └── js/
 │       ├── app.js            # Interactive dashboard, simulation controls & Copilot UI
-│       └── charts.js         # Custom SVG network topology map & stockout trajectory charts
+│       └── charts.js         # Accessible SVG network topology map & stockout trajectory charts
 ├── tests/
-│   └── engine.test.js        # Unit & HTTP handler integration tests (node --test)
+│   ├── engine.test.js        # Core analytics, FEFO, routing & simulation tests
+│   ├── api-security.test.js  # HTTP security headers, path traversal, validation & ETag tests
+│   ├── copilot.test.js       # Local & Gemini hybrid copilot tests
+│   └── accessibility.test.js # WCAG 2.1 structural, ARIA & strict CSP compliance tests
 ├── server.js                 # Node.js HTTP & REST API server
 └── package.json
 ```
